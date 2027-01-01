@@ -437,8 +437,8 @@ async function createTicket(interaction, env) {
   await discord(env, "POST", `/channels/${channel.id}/messages`, {
     content: `<@${user.id}> ${staffRoleIds.map((id) => `<@&${id}>`).join(" ")}`,
     embeds: [{
-      title: "チケットを作成しました",
-      description: "相談内容をここに書いてください。管理人が確認します。\n解決したら下の「チケットを閉じる」を押してください。閉じるとこのチャンネルは管理人だけが見られる状態で残ります。",
+      title: "チケットが作成されました",
+      description: "問い合わせ内容をここに書いてください。運営が確認します。\n解決したら、運営orご自身でチケットを閉じてください",
       color: 0x5865f2,
       fields: [
         { name: "作成者", value: `<@${user.id}>（${user.username}）`, inline: true },
