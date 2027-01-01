@@ -22,10 +22,10 @@
 
 const API = "https://discord.com/api/v10";
 const PANEL = {
-  title: "ルール確認",
+  title: "認証",
   description:
-    "サーバーのルールを読んだら、下のボタンを押してください。\n" +
-    "認証済みロールが付いて、ほかのチャンネルが見えるようになります。",
+    "\"認証する\"を押しX(Twitter)のIDもしくはURLを入力してください。\n" +
+    "入力すると、認証済みロールが付き、ほかのチャンネルが閲覧できます",
   buttonLabel: "認証する",
   color: 0x57f287,
 };
