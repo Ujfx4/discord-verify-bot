@@ -49,7 +49,7 @@
 
 設定:
 1. チケット用カテゴリと管理人ロールを作り、IDを `wrangler.toml` の
-   `TICKET_CATEGORY_ID` / `TICKET_STAFF_ROLE_ID` に入れる
+   `TICKET_CATEGORY_ID` / `TICKET_STAFF_ROLE_IDS`（複数はカンマ区切り）に入れる
    （`DISCORD_APPLICATION_ID` も必要。Bot自身のユーザーID）
 2. Botのロールに「チャンネルの管理」権限を追加する
    （招待URLの権限は `permissions=268454928`）

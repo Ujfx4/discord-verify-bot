@@ -16,7 +16,7 @@
 //   VERIFY_CODE_SECRET  … 任意（twitterモード用）。確認コード生成用の長いランダム文字列
 //   DISCORD_APPLICATION_ID … チケット機能用。Bot自身のユーザーID（Application IDと同じ）
 //   TICKET_CATEGORY_ID  … チケット用カテゴリのID
-//   TICKET_STAFF_ROLE_ID… チケットを見られる管理人ロールのID
+//   TICKET_STAFF_ROLE_IDS… チケットを見られる管理人ロールのID（複数はカンマ区切り）
 
 const API = "https://discord.com/api/v10";
 const PANEL = {
@@ -378,10 +378,15 @@ const PERM_ATTACH = 1 << 15; // ファイルを添付
 const PERM_HISTORY = 1 << 16; // メッセージ履歴を読む
 const TICKET_ALLOW = String(PERM_VIEW | PERM_SEND | PERM_EMBED | PERM_ATTACH | PERM_HISTORY);
 
+function ticketStaffRoleIds(env) {
+  return String(env.TICKET_STAFF_ROLE_IDS || env.TICKET_STAFF_ROLE_ID || "")
+    .split(",").map((s) => s.trim()).filter((s) => /^\d+$/.test(s));
+}
+
 function ticketOverwrites(env, guildId, ownerId, open) {
   const overwrites = [
     { id: guildId, type: 0, allow: "0", deny: String(PERM_VIEW) }, // @everyone
-    { id: env.TICKET_STAFF_ROLE_ID, type: 0, allow: TICKET_ALLOW, deny: "0" },
+    ...ticketStaffRoleIds(env).map((id) => ({ id, type: 0, allow: TICKET_ALLOW, deny: "0" })),
   ];
   if (env.DISCORD_APPLICATION_ID) {
     overwrites.push({ id: env.DISCORD_APPLICATION_ID, type: 1, allow: TICKET_ALLOW, deny: "0" });
@@ -397,7 +402,7 @@ async function createTicket(interaction, env) {
   const user = interaction.member?.user;
   if (!guildId || !user) return ephemeral("サーバー内でのみ使えます。");
   if (env.GUILD_ID && guildId !== env.GUILD_ID) return ephemeral("このサーバーでは使えません。");
-  if (!env.TICKET_CATEGORY_ID || !env.TICKET_STAFF_ROLE_ID) {
+  if (!env.TICKET_CATEGORY_ID || ticketStaffRoleIds(env).length === 0) {
     return ephemeral("チケット機能はまだ設定中です。管理者に伝えてください。");
   }
 
@@ -426,8 +431,9 @@ async function createTicket(interaction, env) {
   const channel = await createRes.json();
 
   const unix = Math.floor(Date.now() / 1000);
+  const staffRoleIds = ticketStaffRoleIds(env);
   await discord(env, "POST", `/channels/${channel.id}/messages`, {
-    content: `<@${user.id}> <@&${env.TICKET_STAFF_ROLE_ID}>`,
+    content: `<@${user.id}> ${staffRoleIds.map((id) => `<@&${id}>`).join(" ")}`,
     embeds: [{
       title: "チケットを作成しました",
       description: "相談内容をここに書いてください。管理人が確認します。\n解決したら下の「チケットを閉じる」を押してください。閉じるとこのチャンネルは管理人だけが見られる状態で残ります。",
@@ -444,7 +450,7 @@ async function createTicket(interaction, env) {
         custom_id: `ticket_close:${user.id}`,
       }],
     }],
-    allowed_mentions: { users: [user.id], roles: [env.TICKET_STAFF_ROLE_ID] },
+    allowed_mentions: { users: [user.id], roles: staffRoleIds },
   }).catch(() => {});
 
   await sendTicketLog(env, "チケットが作成されました", user, channel.id, 0x5865f2).catch(() => {});
@@ -460,7 +466,7 @@ async function closeTicket(interaction, env, ownerId) {
   }
   const roles = interaction.member?.roles || [];
   const perms = BigInt(interaction.member?.permissions || "0");
-  const isStaff = roles.includes(env.TICKET_STAFF_ROLE_ID) ||
+  const isStaff = ticketStaffRoleIds(env).some((id) => roles.includes(id)) ||
     (perms & 0x8n) !== 0n || (perms & (1n << 4n)) !== 0n; // 管理者 or チャンネルの管理
   if (user.id !== ownerId && !isStaff) {
     return ephemeral("チケットを閉じられるのは、作成した本人か管理人だけです。");
@@ -557,7 +563,7 @@ async function setupPanel(url, env) {
     const res = await discord(env, "POST", `/channels/${channelId}/messages`, {
       embeds: [{
         title: "お問い合わせ",
-        description: "管理人に相談したいことがあれば、下のボタンを押してください。\nあなたと管理人だけが見える専用チャンネルを作成します。",
+        description: "要望や不具合などのお問い合わせはこちらから。\n下のボタンを押すと、あなたと管理人だけが見える専用チャンネルを作成します。",
         color: 0x5865f2,
       }],
       components: [{
