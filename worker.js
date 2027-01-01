@@ -289,6 +289,9 @@ async function twitterApply(interaction, env, handle) {
   if (!interaction.guild_id || !user || !/^[A-Za-z0-9_]{1,15}$/.test(handle)) {
     return ephemeral("申請できませんでした。最初からやり直してください。");
   }
+  if (env.GUILD_ID && interaction.guild_id !== env.GUILD_ID) {
+    return ephemeral("このサーバーでは使えません。");
+  }
   if (interaction.member?.roles?.includes(env.VERIFY_ROLE_ID)) {
     return ephemeral("すでに認証済みです。");
   }
@@ -321,6 +324,9 @@ async function twitterApply(interaction, env, handle) {
 }
 
 async function twitterDecide(interaction, env, customId, approve) {
+  if (env.GUILD_ID && interaction.guild_id !== env.GUILD_ID) {
+    return ephemeral("このサーバーでは使えません。");
+  }
   const [, targetId, handle] = customId.split(":");
   const approver = interaction.member?.user;
   const perms = BigInt(interaction.member?.permissions || "0");
@@ -466,6 +472,7 @@ async function closeTicket(interaction, env, ownerId) {
   if (!guildId || !user || !channelId || !/^\d+$/.test(ownerId || "")) {
     return ephemeral("この操作はできません。");
   }
+  if (env.GUILD_ID && guildId !== env.GUILD_ID) return ephemeral("このサーバーでは使えません。");
   const roles = interaction.member?.roles || [];
   const perms = BigInt(interaction.member?.permissions || "0");
   const isStaff = ticketStaffRoleIds(env).some((id) => roles.includes(id)) ||
@@ -594,10 +601,7 @@ async function setupPanel(url, env) {
   const description = env.VERIFY_MODE === "twitter"
     ? "下のボタンを押して、TwitterのIDを入力してください。\n" +
       "本人確認コードをTwitterのプロフィールに書いて申請すると、管理者の承認後に認証済みロールが付きます。"
-    : env.VERIFY_MODE === "twitter_id"
-      ? "下のボタンを押して、TwitterのIDまたはリンクを入力してください。\n" +
-        "入力すると認証済みロールが付いて、ほかのチャンネルが見えるようになります。"
-      : PANEL.description;
+    : PANEL.description;
   const res = await discord(env, "POST", `/channels/${channelId}/messages`, {
     embeds: [{
       title: PANEL.title,
