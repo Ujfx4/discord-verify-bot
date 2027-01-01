@@ -14,6 +14,9 @@
 //                         "twitter" でID提示＋確認コード＋管理者承認。
 //                         未設定ならボタン一発の通常モード
 //   VERIFY_CODE_SECRET  … 任意（twitterモード用）。確認コード生成用の長いランダム文字列
+//   DISCORD_APPLICATION_ID … チケット機能用。Bot自身のユーザーID（Application IDと同じ）
+//   TICKET_CATEGORY_ID  … チケット用カテゴリのID
+//   TICKET_STAFF_ROLE_ID… チケットを見られる管理人ロールのID
 
 const API = "https://discord.com/api/v10";
 const PANEL = {
@@ -78,6 +81,13 @@ async function handleInteraction(request, env) {
   // 「コードを書いたので申請する」
   if (interaction.type === 3 && customId.startsWith("twitter_ready:")) {
     return twitterApply(interaction, env, customId.slice("twitter_ready:".length));
+  }
+  // チケット作成／終了
+  if (interaction.type === 3 && customId === "ticket_create") {
+    return createTicket(interaction, env);
+  }
+  if (interaction.type === 3 && customId.startsWith("ticket_close:")) {
+    return closeTicket(interaction, env, customId.slice("ticket_close:".length));
   }
   // 管理者の承認／却下（ログチャンネルのボタン）
   if (interaction.type === 3 && customId.startsWith("twitter_approve:")) {
@@ -357,6 +367,165 @@ async function twitterDecide(interaction, env, customId, approve) {
   });
 }
 
+// ---- チケット機能 ----
+// ボタン → 本人と管理人だけが見える非公開チャンネルを作成。
+// 終了してもチャンネルは消さず、本人の閲覧権限を外して管理人だけが見られる状態で残す。
+
+const PERM_VIEW = 1 << 10; // チャンネルを見る
+const PERM_SEND = 1 << 11; // メッセージを送信
+const PERM_EMBED = 1 << 14; // 埋め込みリンク
+const PERM_ATTACH = 1 << 15; // ファイルを添付
+const PERM_HISTORY = 1 << 16; // メッセージ履歴を読む
+const TICKET_ALLOW = String(PERM_VIEW | PERM_SEND | PERM_EMBED | PERM_ATTACH | PERM_HISTORY);
+
+function ticketOverwrites(env, guildId, ownerId, open) {
+  const overwrites = [
+    { id: guildId, type: 0, allow: "0", deny: String(PERM_VIEW) }, // @everyone
+    { id: env.TICKET_STAFF_ROLE_ID, type: 0, allow: TICKET_ALLOW, deny: "0" },
+  ];
+  if (env.DISCORD_APPLICATION_ID) {
+    overwrites.push({ id: env.DISCORD_APPLICATION_ID, type: 1, allow: TICKET_ALLOW, deny: "0" });
+  }
+  overwrites.push(open
+    ? { id: ownerId, type: 1, allow: TICKET_ALLOW, deny: "0" }
+    : { id: ownerId, type: 1, allow: "0", deny: String(PERM_VIEW) });
+  return overwrites;
+}
+
+async function createTicket(interaction, env) {
+  const guildId = interaction.guild_id;
+  const user = interaction.member?.user;
+  if (!guildId || !user) return ephemeral("サーバー内でのみ使えます。");
+  if (env.GUILD_ID && guildId !== env.GUILD_ID) return ephemeral("このサーバーでは使えません。");
+  if (!env.TICKET_CATEGORY_ID || !env.TICKET_STAFF_ROLE_ID) {
+    return ephemeral("チケット機能はまだ設定中です。管理者に伝えてください。");
+  }
+
+  // 既に開いているチケットがあれば二重に作らない（トピックの印で判定）
+  const listRes = await discord(env, "GET", `/guilds/${guildId}/channels`);
+  if (listRes.ok) {
+    const channels = await listRes.json();
+    const existing = channels.find((c) =>
+      (c.topic || "").includes(`ticket-owner:${user.id}`) &&
+      (c.topic || "").includes("status:open"));
+    if (existing) return ephemeral(`すでにチケットがあります: <#${existing.id}>`);
+  }
+
+  const safeName = (user.username || "user").toLowerCase()
+    .replace(/[^a-z0-9_-]/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "").slice(0, 80) || "user";
+  const createRes = await discord(env, "POST", `/guilds/${guildId}/channels`, {
+    name: `ticket-${safeName}`,
+    type: 0,
+    parent_id: env.TICKET_CATEGORY_ID,
+    topic: `ticket-owner:${user.id};status:open`,
+    permission_overwrites: ticketOverwrites(env, guildId, user.id, true),
+  }, "チケット作成");
+  if (!createRes.ok) {
+    return ephemeral(`チケットを作成できませんでした（HTTP ${createRes.status}）。Botに「チャンネルの管理」権限があるか、管理者に確認してもらってください。`);
+  }
+  const channel = await createRes.json();
+
+  const unix = Math.floor(Date.now() / 1000);
+  await discord(env, "POST", `/channels/${channel.id}/messages`, {
+    content: `<@${user.id}> <@&${env.TICKET_STAFF_ROLE_ID}>`,
+    embeds: [{
+      title: "チケットを作成しました",
+      description: "相談内容をここに書いてください。管理人が確認します。\n解決したら下の「チケットを閉じる」を押してください。閉じるとこのチャンネルは管理人だけが見られる状態で残ります。",
+      color: 0x5865f2,
+      fields: [
+        { name: "作成者", value: `<@${user.id}>（${user.username}）`, inline: true },
+        { name: "作成日時", value: `<t:${unix}:F>`, inline: true },
+      ],
+    }],
+    components: [{
+      type: 1,
+      components: [{
+        type: 2, style: 4, label: "チケットを閉じる",
+        custom_id: `ticket_close:${user.id}`,
+      }],
+    }],
+    allowed_mentions: { users: [user.id], roles: [env.TICKET_STAFF_ROLE_ID] },
+  }).catch(() => {});
+
+  await sendTicketLog(env, "チケットが作成されました", user, channel.id, 0x5865f2).catch(() => {});
+  return ephemeral(`チケットを作成しました: <#${channel.id}>`);
+}
+
+async function closeTicket(interaction, env, ownerId) {
+  const guildId = interaction.guild_id;
+  const user = interaction.member?.user;
+  const channelId = interaction.channel_id;
+  if (!guildId || !user || !channelId || !/^\d+$/.test(ownerId || "")) {
+    return ephemeral("この操作はできません。");
+  }
+  const roles = interaction.member?.roles || [];
+  const perms = BigInt(interaction.member?.permissions || "0");
+  const isStaff = roles.includes(env.TICKET_STAFF_ROLE_ID) ||
+    (perms & 0x8n) !== 0n || (perms & (1n << 4n)) !== 0n; // 管理者 or チャンネルの管理
+  if (user.id !== ownerId && !isStaff) {
+    return ephemeral("チケットを閉じられるのは、作成した本人か管理人だけです。");
+  }
+
+  const chRes = await discord(env, "GET", `/channels/${channelId}`);
+  if (!chRes.ok) return ephemeral("チャンネルを確認できませんでした。");
+  const channel = await chRes.json();
+  if (!(channel.topic || "").includes(`ticket-owner:${ownerId}`)) {
+    return ephemeral("このチャンネルはチケットではありません。");
+  }
+  if ((channel.topic || "").includes("status:closed")) {
+    return ephemeral("このチケットはすでに閉じています。");
+  }
+
+  const closedName = (channel.name || "ticket").replace(/^ticket-/, "closed-").slice(0, 100);
+  const patchRes = await discord(env, "PATCH", `/channels/${channelId}`, {
+    name: closedName,
+    topic: `ticket-owner:${ownerId};status:closed`,
+    permission_overwrites: ticketOverwrites(env, guildId, ownerId, false),
+  }, "チケット終了（管理人のみ閲覧可に変更）");
+  if (!patchRes.ok) {
+    return ephemeral(`チケットを閉じられませんでした（HTTP ${patchRes.status}）。Botの「チャンネルの管理」権限を確認してください。`);
+  }
+
+  await sendTicketLog(env, "チケットが閉じられました", user, channelId, 0x99aab5, ownerId).catch(() => {});
+
+  const unix = Math.floor(Date.now() / 1000);
+  return json({
+    type: 7, // 元メッセージを書き換える（ボタンも消える）
+    data: {
+      content: "",
+      embeds: [{
+        title: "チケットを閉じました",
+        description: "このチャンネルは管理人だけが見られる状態で残ります。",
+        color: 0x99aab5,
+        fields: [
+          { name: "閉じた人", value: `<@${user.id}>`, inline: true },
+          { name: "終了日時", value: `<t:${unix}:F>`, inline: true },
+        ],
+      }],
+      components: [],
+      allowed_mentions: { parse: [] },
+    },
+  });
+}
+
+async function sendTicketLog(env, title, user, channelId, color, ownerId) {
+  if (!env.LOG_CHANNEL_ID) return;
+  const unix = Math.floor(Date.now() / 1000);
+  const fields = [
+    { name: "実行者", value: `<@${user.id}>（${user.username}）`, inline: true },
+    { name: "チャンネル", value: `<#${channelId}>`, inline: true },
+    { name: "日時", value: `<t:${unix}:F>（<t:${unix}:R>）` },
+  ];
+  if (ownerId && ownerId !== user.id) {
+    fields.splice(1, 0, { name: "作成者", value: `<@${ownerId}>`, inline: true });
+  }
+  const res = await discord(env, "POST", `/channels/${env.LOG_CHANNEL_ID}/messages`, {
+    embeds: [{ title, color, fields }],
+    allowed_mentions: { parse: [] },
+  });
+  if (!res.ok) throw new Error(`ticket log failed: ${res.status}`);
+}
+
 async function sendLog(env, user, title, color) {
   const unix = Math.floor(Date.now() / 1000);
   const res = await discord(env, "POST", `/channels/${env.LOG_CHANNEL_ID}/messages`, {
@@ -376,12 +545,36 @@ async function sendLog(env, user, title, color) {
 }
 
 // パネル設置: ブラウザで /setup?key=SETUP_SECRET&channel=チャンネルID を1回開く
+// チケット用パネルは &type=ticket を付ける
 async function setupPanel(url, env) {
   if (!env.SETUP_SECRET || url.searchParams.get("key") !== env.SETUP_SECRET) {
     return text("forbidden", 403);
   }
   const channelId = url.searchParams.get("channel") || "";
   if (!/^\d+$/.test(channelId)) return text("channel のIDを指定してください", 400);
+
+  if (url.searchParams.get("type") === "ticket") {
+    const res = await discord(env, "POST", `/channels/${channelId}/messages`, {
+      embeds: [{
+        title: "お問い合わせ",
+        description: "管理人に相談したいことがあれば、下のボタンを押してください。\nあなたと管理人だけが見える専用チャンネルを作成します。",
+        color: 0x5865f2,
+      }],
+      components: [{
+        type: 1,
+        components: [{
+          type: 2, style: 1, label: "チケットを作成",
+          custom_id: "ticket_create",
+        }],
+      }],
+      allowed_mentions: { parse: [] },
+    });
+    if (!res.ok) {
+      return text(`設置に失敗しました（HTTP ${res.status}）。Botがそのチャンネルを見て投稿できるか確認してください。`, 502);
+    }
+    const msg = await res.json();
+    return text(`チケットパネルを設置しました（メッセージID: ${msg.id}）。SETUP_SECRET は削除して大丈夫です。`);
+  }
 
   const description = env.VERIFY_MODE === "twitter"
     ? "下のボタンを押して、TwitterのIDを入力してください。\n" +
