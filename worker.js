@@ -377,8 +377,12 @@ async function sendLog(env, user, title, color) {
 
 // パネル設置: ブラウザで /setup?key=SETUP_SECRET&channel=チャンネルID を1回開く
 async function setupPanel(url, env) {
-  if (!env.SETUP_SECRET || url.searchParams.get("key") !== env.SETUP_SECRET) {
-    return text("forbidden", 403);
+  const key = url.searchParams.get("key") || "";
+  if (!env.SETUP_SECRET) {
+    return text("forbidden: SETUP_SECRET がBotに届いていません（名前・反映先・デプロイを確認してください）", 403);
+  }
+  if (key !== env.SETUP_SECRET) {
+    return text(`forbidden: 合言葉が違います（入力${key.length}文字／設定${env.SETUP_SECRET.length}文字）`, 403);
   }
   const channelId = url.searchParams.get("channel") || "";
   if (!/^\d+$/.test(channelId)) return text("channel のIDを指定してください", 400);
