@@ -17,6 +17,8 @@
 //   DISCORD_APPLICATION_ID … チケット機能用。Bot自身のユーザーID（Application IDと同じ）
 //   TICKET_CATEGORY_ID  … チケット用カテゴリのID
 //   TICKET_STAFF_ROLE_IDS… チケットを見られる管理人ロールのID（複数はカンマ区切り）
+//   TICKET_CLOSED_CATEGORY_ID … 閉じたチケットを移動するカテゴリのID
+//   TICKET_LOG_CHANNEL_ID … チケット作成・終了の通知先チャンネルID
 
 const API = "https://discord.com/api/v10";
 const PANEL = {
@@ -483,11 +485,17 @@ async function closeTicket(interaction, env, ownerId) {
   }
 
   const closedName = (channel.name || "ticket").replace(/^ticket-/, "closed-").slice(0, 100);
-  const patchRes = await discord(env, "PATCH", `/channels/${channelId}`, {
+  const patchBody = {
     name: closedName,
     topic: `ticket-owner:${ownerId};status:closed`,
     permission_overwrites: ticketOverwrites(env, guildId, ownerId, false),
-  }, "チケット終了（管理人のみ閲覧可に変更）");
+  };
+  if (env.TICKET_CLOSED_CATEGORY_ID) {
+    patchBody.parent_id = env.TICKET_CLOSED_CATEGORY_ID;
+    patchBody.lock_permissions = false; // 移動先カテゴリの権限に同期させず、管理人のみ閲覧を保つ
+  }
+  const patchRes = await discord(env, "PATCH", `/channels/${channelId}`, patchBody,
+    "チケット終了（管理人のみ閲覧可に変更）");
   if (!patchRes.ok) {
     return ephemeral(`チケットを閉じられませんでした（HTTP ${patchRes.status}）。Botの「チャンネルの管理」権限を確認してください。`);
   }
@@ -515,7 +523,8 @@ async function closeTicket(interaction, env, ownerId) {
 }
 
 async function sendTicketLog(env, title, user, channelId, color, ownerId) {
-  if (!env.LOG_CHANNEL_ID) return;
+  const logChannelId = env.TICKET_LOG_CHANNEL_ID || env.LOG_CHANNEL_ID;
+  if (!logChannelId) return;
   const unix = Math.floor(Date.now() / 1000);
   const fields = [
     { name: "実行者", value: `<@${user.id}>（${user.username}）`, inline: true },
@@ -525,7 +534,7 @@ async function sendTicketLog(env, title, user, channelId, color, ownerId) {
   if (ownerId && ownerId !== user.id) {
     fields.splice(1, 0, { name: "作成者", value: `<@${ownerId}>`, inline: true });
   }
-  const res = await discord(env, "POST", `/channels/${env.LOG_CHANNEL_ID}/messages`, {
+  const res = await discord(env, "POST", `/channels/${logChannelId}/messages`, {
     embeds: [{ title, color, fields }],
     allowed_mentions: { parse: [] },
   });
