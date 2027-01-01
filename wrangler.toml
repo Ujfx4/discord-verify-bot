@@ -1,0 +1,11 @@
+name = "discord-verify-bot"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+VERIFY_MODE = "twitter_id"
+DISCORD_PUBLIC_KEY = "d177b93a22d8e2e8132cba63ce3000321637cf9ce4bff115b519b0e57f339f15"
+GUILD_ID = "1582902305190318194"
+VERIFY_ROLE_ID = "1582954773727023185"
+LOG_CHANNEL_ID = "1588507958680096919"
+# 認証チャンネルID 1582953024974889021 はパネル設置URLで使う（環境変数には不要）
